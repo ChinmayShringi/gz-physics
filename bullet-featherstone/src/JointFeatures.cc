@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <variant>
 
@@ -578,29 +579,33 @@ Identity JointFeatures::AttachFixedJoint(
   GZ_PROFILE("JointFeatures::AttachFixedJoint");
   auto *linkInfo = this->ReferenceInterface<LinkInfo>(_childID);
   auto *modelInfo = this->ReferenceInterface<ModelInfo>(linkInfo->model);
-  auto *parentLinkInfo = this->ReferenceInterface<LinkInfo>(
-    _parent->FullIdentity());
-  auto *parentModelInfo = this->ReferenceInterface<ModelInfo>(
-    parentLinkInfo->model);
+  // The child is attached to the world if there is no parent
+  auto *parentLinkInfo = _parent ? this->ReferenceInterface<LinkInfo>(
+    _parent->FullIdentity()) : nullptr;
+  auto *parentModelInfo = parentLinkInfo ? this->ReferenceInterface<ModelInfo>(
+    parentLinkInfo->model) : nullptr;
   auto *world = this->ReferenceInterface<WorldInfo>(modelInfo->world);
 
   auto jointID = this->addConstraint(
     JointInfo{
-      _name + "_" + parentLinkInfo->name + "_" + linkInfo->name,
+      _name + "_" + (parentLinkInfo ? parentLinkInfo->name : "world") + "_" +
+        linkInfo->name,
       FixedConstraintJoint{},
-      _parent->FullIdentity().id,
+      _parent ? std::optional<std::size_t>(_parent->FullIdentity().id) :
+        std::nullopt,
       _childID,
       Eigen::Isometry3d(),
       Eigen::Isometry3d(),
       linkInfo->model
     });
 
-  auto parentLinkIdx = parentLinkInfo->indexInModel.value_or(-1);
+  auto parentLinkIdx =
+    parentLinkInfo ? parentLinkInfo->indexInModel.value_or(-1) : -1;
   auto childLinkIdx = linkInfo->indexInModel.value_or(-1);
   auto *jointInfo = this->ReferenceInterface<JointInfo>(jointID);
 
   jointInfo->fixedConstraint = std::make_shared<btMultiBodyFixedConstraint>(
-    parentModelInfo->body.get(), parentLinkIdx,
+    parentModelInfo ? parentModelInfo->body.get() : nullptr, parentLinkIdx,
     modelInfo->body.get(), childLinkIdx,
     btVector3(0, 0, 0), btVector3(0, 0, 0),
     btMatrix3x3::getIdentity(),
@@ -614,11 +619,13 @@ Identity JointFeatures::AttachFixedJoint(
     // Track the constraint in both models so that it is removed with either
     // of them
     modelInfo->external_constraints.insert(std::size_t(jointID));
-    parentModelInfo->external_constraints.insert(std::size_t(jointID));
+    if (parentModelInfo)
+      parentModelInfo->external_constraints.insert(std::size_t(jointID));
 
     // Make child link static if parent is static
     // This is done by updating collision flags
-    btMultiBodyLinkCollider *parentCollider = parentLinkInfo->collider.get();
+    btMultiBodyLinkCollider *parentCollider =
+      parentLinkInfo ? parentLinkInfo->collider.get() : nullptr;
     btMultiBodyLinkCollider *childCollider = linkInfo->collider.get();
     if (parentCollider && childCollider)
     {

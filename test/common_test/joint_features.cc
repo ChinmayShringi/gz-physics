@@ -2426,6 +2426,69 @@ TYPED_TEST(JointFeaturesAttachDetachTest, JointAttachDetachFixedToWorld)
 }
 
 /////////////////////////////////////////////////
+// Attach a link to the world by passing a null parent to AttachFixedJoint.
+// Verify that the link is held in place while it is attached and that it
+// falls again once the joint is detached.
+TYPED_TEST(JointFeaturesAttachDetachTest, JointAttachDetachNullParent)
+{
+  for (const std::string &name : this->pluginNames)
+  {
+    std::cout << "Testing plugin: " << name << std::endl;
+    gz::plugin::PluginPtr plugin = this->loader.Instantiate(name);
+
+    auto engine =
+        gz::physics::RequestEngine3d<JointFeatureAttachDetachList>::From(
+        plugin);
+    ASSERT_NE(nullptr, engine);
+
+    sdf::Root root;
+    const sdf::Errors errors =
+        root.Load(common_test::worlds::kJointAcrossModelsSdf);
+    ASSERT_TRUE(errors.empty()) << errors.front();
+
+    auto world = engine->ConstructWorld(*root.WorldByIndex(0));
+    ASSERT_NE(nullptr, world);
+
+    // M2 is non-static and starts above the ground
+    auto model2 = world->GetModel("M2");
+    ASSERT_NE(nullptr, model2);
+    auto model2Body = model2->GetLink("body");
+    ASSERT_NE(nullptr, model2Body);
+
+    gz::physics::ForwardStep::Output output;
+    gz::physics::ForwardStep::State state;
+    gz::physics::ForwardStep::Input input;
+    const std::size_t numSteps = 100;
+
+    // The parent is the world, so this is the pose of the link in the world
+    const auto attachedPose = model2Body->FrameDataRelativeToWorld().pose;
+    auto fixedJoint = model2Body->AttachFixedJoint(nullptr);
+    ASSERT_NE(nullptr, fixedJoint);
+    fixedJoint->SetTransformFromParent(attachedPose);
+
+    for (std::size_t i = 0; i < numSteps; ++i)
+    {
+      world->Step(output, state, input);
+    }
+
+    auto frameData = model2Body->FrameDataRelativeToWorld();
+    EXPECT_TRUE(attachedPose.isApprox(frameData.pose, 1e-3))
+        << "expected:\n" << attachedPose.matrix()
+        << "\nactual:\n" << frameData.pose.matrix();
+
+    fixedJoint->Detach();
+    for (std::size_t i = 0; i < numSteps; ++i)
+    {
+      world->Step(output, state, input);
+    }
+
+    frameData = model2Body->FrameDataRelativeToWorld();
+    EXPECT_LT(frameData.pose.translation().z(),
+              attachedPose.translation().z() - 1e-2);
+  }
+}
+
+/////////////////////////////////////////////////
 // Create a chain of models by attaching them with fixed joints:
 // M1 (static) -> M2 (dynamic) -> M3 (dynamic)
 // Verify that M2 and M3 become static once attached to M1
