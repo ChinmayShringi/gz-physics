@@ -120,7 +120,13 @@ void SimulationFeatures::WorldForwardStep(
     {
       std::stringstream ss;
       ss << "Some links in model '" << modelInfo->localName
-         << "' have invalid poses. ";
+         << "' have invalid poses:";
+      for (const auto *bodyNode : modelInfo->model->getBodyNodes())
+      {
+        if (bodyNode->getParentJoint()->getPositions().hasNaN())
+          ss << " '" << bodyNode->getName() << "'";
+      }
+      ss << ". ";
       if (modelInfo->lastGoodPositions)
       {
         ss << "Resetting to last known poses.";

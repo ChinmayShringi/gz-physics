@@ -16,6 +16,8 @@
 */
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include <gz/common/Console.hh>
 #include <gz/plugin/Loader.hh>
 
@@ -292,6 +294,53 @@ TYPED_TEST(LinkFeaturesTest, JointSetCommand)
                           frameData.pose.linear() * offset.cross(cmdLocalForce),
                           moi * frameData.angularAcceleration);
     }
+  }
+}
+
+/////////////////////////////////////////////////
+TYPED_TEST(LinkFeaturesTest, InvalidPoseMessage)
+{
+  for (const std::string &name : this->pluginNames)
+  {
+    // Only dartsim checks for invalid poses
+    CHECK_SUPPORTED_ENGINE(name, "dartsim")
+
+    std::cout << "Testing plugin: " << name << std::endl;
+    gz::plugin::PluginPtr plugin = this->loader.Instantiate(name);
+
+    auto engine = gz::physics::RequestEngine3d<LinkFeaturesList>::From(plugin);
+    ASSERT_NE(nullptr, engine);
+
+    sdf::Root root;
+    const sdf::Errors errors = root.LoadSdfString(R"(
+      <sdf version="1.11">
+        <world name="default">
+          <model name="robot">
+            <link name="base"/>
+            <link name="arm"><pose>0 0 2 0 0 0</pose></link>
+          </model>
+        </world>
+      </sdf>)");
+    ASSERT_TRUE(errors.empty()) << errors.front();
+
+    auto world = engine->ConstructWorld(*root.WorldByIndex(0));
+    ASSERT_NE(nullptr, world);
+    auto model = world->GetModel("robot");
+    ASSERT_NE(nullptr, model);
+
+    // The torque is large enough to overflow the pose of the link
+    model->GetLink("arm")->AddExternalTorque(gz::physics::RelativeTorque3d(
+        gz::physics::FrameID::World(), Eigen::Vector3d(1e308, 0, 0)));
+
+    gz::physics::ForwardStep::Input input;
+    gz::physics::ForwardStep::State state;
+    gz::physics::ForwardStep::Output output;
+    ::testing::internal::CaptureStderr();
+    world->Step(output, state, input);
+    const std::string message = ::testing::internal::GetCapturedStderr();
+    EXPECT_NE(std::string::npos, message.find(
+        "Some links in model 'robot' have invalid poses: 'arm'. Resetting"))
+        << message;
   }
 }
 
