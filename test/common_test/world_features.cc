@@ -375,6 +375,72 @@ TEST_F(WorldModelTest, WorldModelAPI)
   }
 }
 
+struct ModelRemovalFeatureList : gz::physics::FeatureList<
+  gz::physics::GetEngineInfo,
+  gz::physics::GetModelFromWorld,
+  gz::physics::RemoveModelFromWorld,
+  gz::physics::sdf::ConstructSdfModel,
+  gz::physics::sdf::ConstructSdfWorld
+> { };
+
+using ModelRemovalTest = WorldFeaturesTest<ModelRemovalFeatureList>;
+
+/////////////////////////////////////////////////
+TEST_F(ModelRemovalTest, ModelIndexAfterRemoval)
+{
+  for (const std::string &name : this->pluginNames)
+  {
+    // bullet keeps removed models in its list of models, see
+    // https://github.com/gazebosim/gz-physics/issues/1072
+    CHECK_UNSUPPORTED_ENGINE(name, "bullet")
+
+    std::cout << "Testing plugin: " << name << std::endl;
+    gz::plugin::PluginPtr plugin = this->loader.Instantiate(name);
+
+    auto engine =
+        gz::physics::RequestEngine3d<ModelRemovalFeatureList>::From(plugin);
+    ASSERT_NE(nullptr, engine);
+
+    sdf::Root root;
+    const sdf::Errors errors = root.Load(common_test::worlds::kEmptySdf);
+    ASSERT_TRUE(errors.empty()) << errors;
+    auto world = engine->ConstructWorld(*root.WorldByIndex(0));
+    ASSERT_NE(nullptr, world);
+
+    auto addModel = [&](const std::string &_name)
+    {
+      sdf::Link link;
+      link.SetName("link");
+      sdf::Model model;
+      model.SetName(_name);
+      model.AddLink(link);
+      return world->ConstructModel(model);
+    };
+
+    auto m0 = addModel("m0");
+    auto m1 = addModel("m1");
+    auto m2 = addModel("m2");
+
+    // The remaining models move down to fill the gap
+    EXPECT_TRUE(world->RemoveModel(0));
+    EXPECT_EQ(2u, world->GetModelCount());
+    EXPECT_EQ(m1, world->GetModel(0));
+    EXPECT_EQ(m2, world->GetModel(1));
+    EXPECT_EQ(nullptr, world->GetModel(2));
+    EXPECT_EQ(0u, m1->GetIndex());
+    EXPECT_EQ(1u, m2->GetIndex());
+
+    // Removing a model again does not remove the one that took its index
+    EXPECT_FALSE(m0->Remove());
+    EXPECT_EQ(m1, world->GetModel(0));
+
+    // New models are added at the end
+    auto m3 = addModel("m3");
+    EXPECT_EQ(2u, m3->GetIndex());
+    EXPECT_EQ(m3, world->GetModel(2));
+  }
+}
+
 struct WorldNestedModelFeatureList : gz::physics::FeatureList<
   GravityFeatures,
   gz::physics::ForwardStep,

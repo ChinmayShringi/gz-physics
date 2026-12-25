@@ -865,11 +865,21 @@ class Base : public Implements3d<FeatureList<Feature>>
     bool isNested = this->worlds.find(_parentID) == this->worlds.end();
     if (!isNested)
     {
-      if (world->modelIndexToEntityId.erase(model->indexInWorld) == 0)
+      auto &indexToID = world->modelIndexToEntityId;
+      const auto indexIt = indexToID.find(model->indexInWorld);
+      if (indexIt == indexToID.end() || indexIt->second != _modelID.id)
       {
         // The model has already been removed at some point
         return false;
       }
+      // Move the following models down by one to keep the indexes contiguous
+      --world->nextModelIndex;
+      for (int i = model->indexInWorld; i < world->nextModelIndex; ++i)
+      {
+        indexToID[i] = indexToID.at(i + 1);
+        this->models.at(indexToID[i])->indexInWorld = i;
+      }
+      indexToID.erase(world->nextModelIndex);
       world->modelNameToEntityId.erase(model->name);
 
       if (model->body)
